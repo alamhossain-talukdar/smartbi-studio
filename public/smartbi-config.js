@@ -13,6 +13,6 @@
  * The publishable/anon key is designed to be public; your data is protected by the Row Level Security rules in setup.sql.
  */
 window.SMARTBI_CONFIG = {
-  supabaseUrl: '',
-  supabaseAnonKey: '',
+  supabaseUrl: 'https://nzhmhmiystkfwdimptar.supabase.co',
+  supabaseAnonKey: 'sb_publishable_3NICzpkrqRdGJlpu-XX0JQ_tTPX1Km3',
 };
