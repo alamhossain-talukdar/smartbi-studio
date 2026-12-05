@@ -66,6 +66,28 @@ name, a user site (`<user>.github.io`) or a custom domain. Navigation uses hash 
 refreshing any page or sharing a deep link never produces a 404 on GitHub Pages. A `404.html` copy is also produced.
 To use an absolute base instead, build with `VITE_BASE=/your-repo/ npm run build`.
 
+## Cloud mode: login, open from any browser, share by link, user permissions (optional, free)
+
+By default SmartBI Studio is 100% local. Switching on cloud mode adds:
+
+- **Sign up / sign in / sign out / reset password** (email + password).
+- **Save to cloud** – a dashboard and its processed data are saved to *your own* Supabase database, so you can open it from any browser or computer after signing in (My Dashboards → *Cloud & shared with me*). Changes sync automatically (or on **Save** when auto-save is off).
+- **Share by link** – every cloud dashboard has a link `…/#/d/<id>`.
+- **Per-user permissions** – the owner adds emails as **Can view** (open, filter, export) or **Can edit** (also change visuals/layout). Only the owner can share, make public or delete. An optional **Anyone with the link can view** switch (off by default) allows viewing without login.
+- Security is enforced in the database with Row Level Security (`supabase/setup.sql`), not just in the UI.
+- On sign-out, copies of other people's shared dashboards are removed from that browser.
+
+### One-time setup (≈10 minutes, Supabase free plan, no credit card)
+
+1. Create a project at <https://supabase.com> (free plan).
+2. Supabase → **SQL Editor** → New query → paste all of `supabase/setup.sql` → **Run**.
+3. Supabase → **Authentication → URL Configuration**: set **Site URL** to your GitHub Pages URL (e.g. `https://<user>.github.io/smartbi-studio/`) and add the same URL under **Redirect URLs**.
+   Optional: **Authentication → Sign In / Providers → Email** – turn off *Confirm email* if you do not want confirmation emails (the free plan sends only a few emails per hour).
+4. Copy the **Project URL** (Project Settings → Data API) and the **Publishable key** (Project Settings → API Keys; the legacy *anon public* key also works) into `public/smartbi-config.js` (in the built site this is `smartbi-config.js` next to `index.html`). Never use the secret/service_role key.
+5. Commit/push → GitHub Actions redeploys. A **Sign in** button now appears at the top right.
+
+Limits of the free plan: 500 MB database; a dataset larger than 20 MB (as JSON) cannot be saved to the cloud; free projects pause after about a week without any activity (restore with one click in the Supabase dashboard).
+
 ## Google Sheets & Google Drive import
 
 No Google API key or sign-in is needed for:
@@ -79,7 +101,8 @@ file and upload it instead. The app explains this when a link is private.
 
 ## Privacy & storage notes
 
-* No backend, no analytics, no cookies, no external data storage, no automatic uploads.
+* Local mode (default): no backend, no analytics, no cookies, no external data storage, no automatic uploads.
+* Cloud mode (only if you configure it): data is uploaded only when a user clicks **Save to cloud**, and only to your own Supabase project, protected by Row Level Security.
 * Dashboards and datasets saved in the browser are **local to that browser and device**. To share or move them, export
   JSON (optionally with data), PDF, PNG, CSV or the standalone HTML file.
 * Settings → *Remember datasets in this browser* can be switched off for shared computers.

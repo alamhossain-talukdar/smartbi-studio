@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Settings as SettingsIcon, Sun, Moon, Monitor, ShieldCheck, Trash2, HardDrive, Database, Palette, Info, Lock } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../store/AuthContext';
+import { Settings as SettingsIcon, Sun, Moon, Monitor, ShieldCheck, Trash2, HardDrive, Database, Palette, Info, Lock, Cloud, LogIn, LogOut, UserCircle2 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { Button, Card, PageHeader, Toggle, Select, Confirm, cx } from '../components/ui';
 import { PALETTES, getPalette } from '../charts/palettes';
@@ -8,6 +10,8 @@ import { formatBytes } from '../utils/format';
 
 export default function SettingsPage() {
   const { settings, updateSettings, dark, clearAllData, clearDatasets, datasets, dashboards, toast } = useApp();
+  const { enabled: cloudOn, user, signOut } = useAuth();
+  const navigate = useNavigate();
   const [confirm, setConfirm] = useState(null);
   const [usage, setUsage] = useState(null);
   useEffect(() => { estimateUsage().then(setUsage); }, [datasets, dashboards]);
@@ -41,9 +45,28 @@ export default function SettingsPage() {
         </Card>
 
         <Card className="p-5">
+          <h2 className="mb-3 flex items-center gap-2 font-semibold"><Cloud className="h-4 w-4 text-brand-500" />Account &amp; cloud</h2>
+          {!cloudOn ? (
+            <p className="text-sm text-ink-600 dark:text-ink-300">Cloud mode is <b>off</b>: there is no login, and everything stays in this browser. The site owner can switch on login, cloud dashboards and sharing with a free Supabase project (see the README, “Cloud mode”).</p>
+          ) : user ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <UserCircle2 className="h-9 w-9 text-brand-500" />
+              <div className="min-w-0 flex-1"><div className="font-medium">{user.name}</div><div className="truncate text-sm text-ink-500">{user.email}</div></div>
+              <Button variant="secondary" icon={Cloud} onClick={() => navigate('/dashboards?tab=cloud')}>Cloud dashboards</Button>
+              <Button variant="secondary" icon={LogOut} onClick={async () => { await signOut(); toast('Signed out'); }}>Sign out</Button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="flex-1 text-sm text-ink-600 dark:text-ink-300">Sign in to save dashboards to the cloud, open them from any browser and share them with view or edit access.</p>
+              <Button icon={LogIn} onClick={() => navigate('/login?next=/settings')}>Sign in</Button>
+            </div>
+          )}
+        </Card>
+
+        <Card className="p-5">
           <h2 className="mb-4 flex items-center gap-2 font-semibold"><ShieldCheck className="h-4 w-4 text-emerald-500" />Data privacy</h2>
           <ul className="mb-5 grid gap-2 text-sm text-ink-600 dark:text-ink-300 sm:grid-cols-2">
-            {['No backend server — the app is static files only.', 'Files are parsed by your browser; nothing is uploaded.', 'No API keys, trackers, cookies or analytics.', 'Google Sheets are fetched directly from Google by your browser.', 'Uploaded data is never exposed through a public URL.', 'Clear everything at any time with one click.'].map((t) => (
+            {(cloudOn ? ['Files are parsed by your browser; nothing is uploaded until you click “Save to cloud”.', 'Cloud data goes only to your organisation’s own Supabase database.', 'Database security rules: only the owner and invited people can read a dashboard.', 'A public link is off by default — the owner must switch it on.', 'No trackers or analytics.', 'Clear local data at any time with one click.'] : ['No backend server — the app is static files only.', 'Files are parsed by your browser; nothing is uploaded.', 'No API keys, trackers, cookies or analytics.', 'Google Sheets are fetched directly from Google by your browser.', 'Uploaded data is never exposed through a public URL.', 'Clear everything at any time with one click.']).map((t) => (
               <li key={t} className="flex gap-2"><Lock className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-emerald-500" />{t}</li>
             ))}
           </ul>

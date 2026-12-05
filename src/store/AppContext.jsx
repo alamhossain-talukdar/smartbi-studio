@@ -104,6 +104,12 @@ export function AppProvider({ children }) {
     return next;
   }, [persistDataset]);
 
+  // insert or replace by id (used for datasets that come from the cloud)
+  const upsertDataset = useCallback((ds) => {
+    setDatasets((prev) => (prev.some((d) => d.id === ds.id) ? prev.map((d) => (d.id === ds.id ? ds : d)) : [...prev, ds]));
+    persistDataset(ds);
+  }, [persistDataset]);
+
   const setActiveDatasetId = useCallback((id) => setActiveDatasetIdState(id), []);
 
   const activeDataset = useMemo(() => datasets.find((d) => d.id === activeDatasetId) || datasets[datasets.length - 1] || null, [datasets, activeDatasetId]);
@@ -144,6 +150,10 @@ export function AppProvider({ children }) {
     setDashboards((prev) => prev.map((d) => (d.id === id ? { ...d, ...(typeof patch === 'function' ? patch(d) : patch), updatedAt: Date.now() } : d)));
   }, []);
 
+  const upsertDashboard = useCallback((d) => {
+    setDashboards((prev) => (prev.some((x) => x.id === d.id) ? prev.map((x) => (x.id === d.id ? d : x)) : [...prev, d]));
+  }, []);
+
   const deleteDashboard = useCallback((id) => setDashboards((prev) => prev.filter((d) => d.id !== id)), []);
 
   const duplicateDashboard = useCallback((id) => {
@@ -154,14 +164,16 @@ export function AppProvider({ children }) {
       const idMap = {};
       const widgets = src.widgets.map((w) => { const nid = uid('w'); idMap[w.id] = nid; return { ...w, id: nid }; });
       const layout = src.layout.map((l) => ({ ...l, i: idMap[l.i] || l.i }));
-      copy = { ...JSON.parse(JSON.stringify(src)), widgets, layout, id: uid('db'), name: `${src.name} (copy)`, createdAt: Date.now(), updatedAt: Date.now() };
+      const { cloud: _cloud, ...plain } = JSON.parse(JSON.stringify(src));
+      copy = { ...plain, widgets, layout, id: uid('db'), name: `${src.name} (copy)`, createdAt: Date.now(), updatedAt: Date.now() };
       return [...prev, copy];
     });
     return copy;
   }, []);
 
   const importDashboard = useCallback((d) => {
-    const copy = { ...d, id: uid('db'), createdAt: Date.now(), updatedAt: Date.now() };
+    const { cloud: _cloud, ...plain } = d;
+    const copy = { ...plain, id: uid('db'), createdAt: Date.now(), updatedAt: Date.now() };
     setDashboards((prev) => [...prev, copy]);
     return copy;
   }, []);
@@ -199,8 +211,8 @@ export function AppProvider({ children }) {
 
   const value = {
     settings, updateSettings, dark,
-    datasets, addDatasets, updateDataset, removeDataset, replaceDataset, activeDataset, setActiveDatasetId, getAnalysis, loading,
-    dashboards, createDashboard, updateDashboard, deleteDashboard, duplicateDashboard, importDashboard, setDashboards,
+    datasets, addDatasets, updateDataset, removeDataset, replaceDataset, upsertDataset, activeDataset, setActiveDatasetId, getAnalysis, loading,
+    dashboards, createDashboard, updateDashboard, upsertDashboard, deleteDashboard, duplicateDashboard, importDashboard, setDashboards,
     connections, saveConnection, removeConnection,
     clearAllData, clearDatasets,
     toasts, toast, dismissToast,

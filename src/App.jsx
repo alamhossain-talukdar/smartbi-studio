@@ -10,6 +10,9 @@ import VisualizationStudio from './pages/VisualizationStudio';
 import DashboardBuilder from './pages/DashboardBuilder';
 import MyDashboards from './pages/MyDashboards';
 import SettingsPage from './pages/Settings';
+import Login from './pages/Login';
+import SharedDashboard from './pages/SharedDashboard';
+import { AuthProvider, useAuth } from './store/AuthContext';
 import { Spinner } from './components/ui';
 
 class ErrorBoundary extends Component {
@@ -32,13 +35,15 @@ class ErrorBoundary extends Component {
 
 function Gate({ children }) {
   const { loading } = useApp();
-  if (loading) return <div className="flex h-screen items-center justify-center"><Spinner label="Loading your local workspace…" /></div>;
+  const { ready } = useAuth();
+  if (loading || !ready) return <div className="flex h-screen items-center justify-center"><Spinner label="Loading your local workspace…" /></div>;
   return children;
 }
 
 export default function App() {
   return (
     <AppProvider>
+      <AuthProvider>
       {/* HashRouter: deep links and page refreshes work on GitHub Pages without server rewrites */}
       <HashRouter>
         <ErrorBoundary>
@@ -54,12 +59,15 @@ export default function App() {
                 <Route path="builder/:id" element={<DashboardBuilder />} />
                 <Route path="dashboards" element={<MyDashboards />} />
                 <Route path="settings" element={<SettingsPage />} />
+                <Route path="login" element={<Login />} />
+                <Route path="d/:cloudId" element={<SharedDashboard />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Routes>
           </Gate>
         </ErrorBoundary>
       </HashRouter>
+      </AuthProvider>
     </AppProvider>
   );
 }

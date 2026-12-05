@@ -4,7 +4,11 @@ import { Responsive, WidthProvider } from 'react-grid-layout';
 import {
   LayoutDashboard, Plus, Pencil, Copy, Trash2, Image, GripVertical, Download, FileText, Printer, FileJson, FileCode2, Save, Lock, Unlock,
   Sparkles, Gauge, MoreVertical, Table as TableIcon, BarChart3, Database, Palette, CheckCircle2, FolderOpen, Sheet,
+  Cloud, CloudOff, Share2, Eye, RefreshCw, Loader2,
 } from 'lucide-react';
+import { useAuth } from '../store/AuthContext';
+import { saveDashboardToCloud } from '../services/cloud';
+import ShareModal from '../components/ShareModal';
 import { useApp } from '../store/AppContext';
 import { Button, Card, EmptyState, Modal, Dropdown, MenuItem, IconButton, Select, Input, Toggle, Badge, cx } from '../components/ui';
 import ChartRenderer, { computeKpi, buildTableData } from '../components/ChartRenderer';
@@ -20,6 +24,9 @@ import { formatNumber, uid, timeAgo } from '../utils/format';
 import { sequentialColor } from '../charts/palettes';
 
 const ResponsiveGrid = WidthProvider(Responsive);
+
+// what gets compared to decide whether the cloud copy is out of date
+const cloudKey = (d, ds) => (d ? JSON.stringify([d.name, d.description || '', d.widgets, d.layout, d.filters, d.filterFields || null, ds ? `${ds.id}:${ds.version}` : d.datasetId]) : '');
 const FILTER_SEMANTICS = /region|zone|division|category|product|item|department|dept|factory|unit|plant|line|buyer|customer|status|channel|warehouse|location|style|gender|business/i;
 
 function defaultFilterFields(columns, rows) {
@@ -108,6 +115,7 @@ export default function DashboardBuilder() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { dashboards, datasets, activeDataset, createDashboard, updateDashboard, getAnalysis, toast, settings, dark, setActiveDatasetId } = useApp();
+  const { enabled: cloudOn, user } = useAuth();
   const dashboard = dashboards.find((d) => d.id === id) || null;
 
   // /builder without id → open the most recent dashboard
@@ -126,11 +134,62 @@ export default function DashboardBuilder() {
   const [exportOpts, setExportOpts] = useState(null);
   const [savedAt, setSavedAt] = useState(null);
   const canvasRef = useRef(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [sync, setSync] = useState({ status: 'idle', error: '' }); // idle | syncing | synced | error
+  const syncedKey = useRef('');
 
-  useEffect(() => { setDraft(dashboard); setDirty(false); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setDraft(dashboard); setDirty(false);
+    setEditMode(dashboard?.cloud?.role !== 'viewer');
+    syncedKey.current = dashboard?.cloud ? cloudKey(dashboard, datasets.find((x) => x.id === dashboard.datasetId) || null) : '';
+    setSync({ status: dashboard?.cloud ? 'synced' : 'idle', error: '' });
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const role = draft?.cloud?.role || null;
+  const readOnly = role === 'viewer';
+  const canSync = cloudOn && !!user && !!draft?.cloud && (role === 'owner' || role === 'editor');
 
   const dataset = draft ? datasets.find((d) => d.id === draft.datasetId) || null : null;
   useEffect(() => { if (dataset && activeDataset?.id !== dataset.id) setActiveDatasetId(dataset.id); }, [dataset]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ------- cloud sync (owner / editor)
+  const syncNow = useCallback(async (d, { quiet = false } = {}) => {
+    if (!d) return null;
+    const ds = datasets.find((x) => x.id === d.datasetId) || null;
+    setSync({ status: 'syncing', error: '' });
+    try {
+      const cloud = await saveDashboardToCloud(d, ds, user);
+      syncedKey.current = cloudKey(d, ds);
+      updateDashboard(d.id, { cloud });
+      setDraft((cur) => (cur && cur.id === d.id ? { ...cur, cloud } : cur));
+      setSync({ status: 'synced', error: '' });
+      if (!quiet) toast('Saved to cloud — open it from any browser after signing in');
+      return cloud;
+    } catch (e) {
+      setSync({ status: 'error', error: e.message });
+      toast(`Cloud save failed: ${e.message}`, 'error', 7000);
+      return null;
+    }
+  }, [datasets, user, updateDashboard, toast]);
+
+  // auto-sync shortly after changes (only when auto-save is on)
+  useEffect(() => {
+    if (!canSync || !settings.autoSave || !draft) return undefined;
+    const key = cloudKey(draft, dataset);
+    if (key === syncedKey.current) return undefined;
+    const t = setTimeout(() => syncNow(draft, { quiet: true }), 1500);
+    return () => clearTimeout(t);
+  }, [draft, dataset, canSync, settings.autoSave, syncNow]);
+
+  const openShare = async () => {
+    if (!user) { navigate(`/login?next=${encodeURIComponent(`/builder/${id}`)}`); return; }
+    if (!draft.cloud) {
+      if (!dataset) { toast('Choose a dataset for this dashboard first', 'warning'); return; }
+      const cloud = await syncNow(draft);
+      if (!cloud) return;
+    }
+    setShareOpen(true);
+  };
 
   const commit = useCallback((next) => { updateDashboard(next.id, next); setDirty(false); setSavedAt(Date.now()); }, [updateDashboard]);
   const change = useCallback((patch) => {
@@ -246,7 +305,7 @@ export default function DashboardBuilder() {
     );
   }
   if (!draft) {
-    return <div className="p-8"><EmptyState icon={FolderOpen} title="Dashboard not found" text="It may have been deleted or belongs to another browser." action={<Button onClick={() => navigate('/dashboards')}>My Dashboards</Button>} /></div>;
+    return <div className="p-8"><EmptyState icon={FolderOpen} title="Dashboard not found" text={cloudOn ? 'It may have been deleted or belongs to another browser. If someone shared it with you, open their share link (or My Dashboards → Cloud).' : 'It may have been deleted or belongs to another browser.'} action={<Button onClick={() => navigate('/dashboards')}>My Dashboards</Button>} /></div>;
   }
 
   const layouts = { lg: draft.layout.map((l) => ({ ...l, static: !editMode })) };
@@ -257,14 +316,25 @@ export default function DashboardBuilder() {
       <div className="no-print sticky top-0 z-20 border-b border-ink-200/70 bg-white/90 px-4 py-3 backdrop-blur dark:border-ink-800 dark:bg-ink-900/90 sm:px-6">
         <div className="flex flex-wrap items-center gap-2">
           <LayoutDashboard className="h-5 w-5 text-brand-500" />
-          <input className="min-w-[160px] max-w-[320px] flex-1 truncate rounded-lg border border-transparent bg-transparent px-2 py-1 text-lg font-bold text-ink-900 hover:border-ink-200 focus:border-brand-400 focus:outline-none dark:text-white dark:hover:border-ink-700" value={draft.name} onChange={(e) => change({ name: e.target.value })} aria-label="Dashboard name" />
+          <input className="min-w-[160px] max-w-[320px] flex-1 truncate rounded-lg border border-transparent bg-transparent px-2 py-1 text-lg font-bold text-ink-900 hover:border-ink-200 focus:border-brand-400 focus:outline-none dark:text-white dark:hover:border-ink-700" value={draft.name} readOnly={readOnly} onChange={(e) => change({ name: e.target.value })} aria-label="Dashboard name" />
           <div className="flex items-center gap-1.5">
             <Database className="h-4 w-4 text-ink-400" />
-            <Select className="max-w-[200px] py-1 text-xs" value={draft.datasetId || ''} onChange={(v) => change({ datasetId: v || null, filters: { values: {}, dateRange: null, search: '' }, filterFields: null })} options={datasets.map((d) => ({ value: d.id, label: d.name }))} placeholder="— choose dataset —" aria-label="Dashboard dataset" />
+            <Select className="max-w-[200px] py-1 text-xs" value={draft.datasetId || ''} onChange={(v) => change({ datasetId: v || null, filters: { values: {}, dateRange: null, search: '' }, filterFields: null })} options={datasets.map((d) => ({ value: d.id, label: d.name }))} placeholder="— choose dataset —" aria-label="Dashboard dataset" disabled={readOnly} />
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <span className="hidden text-xs text-ink-400 md:inline">{dirty ? 'Unsaved changes' : savedAt ? `Saved ${timeAgo(savedAt)}` : settings.autoSave ? 'Auto-save on' : ''}</span>
-            <Button size="sm" variant="secondary" icon={editMode ? Unlock : Lock} onClick={() => setEditMode((e) => !e)} data-tip={editMode ? 'Lock layout (view mode)' : 'Unlock to edit'}>{editMode ? 'Editing' : 'View'}</Button>
+            {draft.cloud ? (
+              <span className={cx('hidden items-center gap-1 text-xs md:inline-flex', sync.status === 'error' ? 'text-red-500' : 'text-ink-400')} title={sync.error || (draft.cloud.ownerEmail ? `Owner: ${draft.cloud.ownerEmail}` : '')} data-testid="cloud-status">
+                {sync.status === 'syncing' ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />Saving to cloud…</>
+                  : sync.status === 'error' ? <><CloudOff className="h-3.5 w-3.5" />Cloud save failed</>
+                  : readOnly ? <><Eye className="h-3.5 w-3.5" />View only</>
+                  : !canSync ? <><CloudOff className="h-3.5 w-3.5" />{user ? 'Not your cloud copy' : 'Sign in to sync'}</>
+                  : dirty ? <><Cloud className="h-3.5 w-3.5" />Unsaved changes</>
+                  : <><Cloud className="h-3.5 w-3.5 text-emerald-500" />Saved to cloud</>}
+              </span>
+            ) : (
+              <span className="hidden text-xs text-ink-400 md:inline">{dirty ? 'Unsaved changes' : savedAt ? `Saved ${timeAgo(savedAt)}` : settings.autoSave ? 'Auto-save on' : ''}</span>
+            )}
+            {!readOnly && <Button size="sm" variant="secondary" icon={editMode ? Unlock : Lock} onClick={() => setEditMode((e) => !e)} data-tip={editMode ? 'Lock layout (view mode)' : 'Unlock to edit'}>{editMode ? 'Editing' : 'View'}</Button>}
             {editMode && dataset && (
               <Dropdown trigger={<Button size="sm" icon={Plus}>Add visual</Button>}>
                 <MenuItem icon={Sparkles} onClick={() => setPicker(true)}>From AI recommendations</MenuItem>
@@ -282,7 +352,15 @@ export default function DashboardBuilder() {
               <MenuItem icon={Sheet} onClick={() => doExport('csv')}>Filtered data as CSV</MenuItem>
               <MenuItem icon={FileJson} onClick={() => setExportOpts({ includeData: false })}>Configuration (JSON)</MenuItem>
             </Dropdown>
-            <Button size="sm" icon={Save} variant={dirty ? 'primary' : 'secondary'} onClick={() => { commit(draft); toast('Dashboard saved in this browser'); }}>Save</Button>
+            {draft.cloud && role !== 'owner' && (
+              <IconButton icon={RefreshCw} label="Reload latest version from cloud" onClick={() => navigate(`/d/${draft.cloud.id}`)} />
+            )}
+            {!readOnly && <Button size="sm" icon={Save} variant={dirty ? 'primary' : 'secondary'} onClick={() => { commit(draft); if (canSync) syncNow(draft); else toast('Dashboard saved in this browser'); }}>Save</Button>}
+            {cloudOn && (
+              <Button size="sm" variant={draft.cloud ? 'secondary' : 'gradient'} icon={draft.cloud ? Share2 : Cloud} onClick={openShare} loading={sync.status === 'syncing' && !draft.cloud}>
+                {draft.cloud ? 'Share' : 'Save to cloud & share'}
+              </Button>
+            )}
           </div>
         </div>
         {dataset && (
@@ -293,13 +371,20 @@ export default function DashboardBuilder() {
         )}
       </div>
 
+      {readOnly && (
+        <div className="no-print no-export mx-3 mt-3 flex items-center gap-2 rounded-xl border border-brand-100 bg-brand-50/70 px-3 py-2 text-sm text-brand-800 dark:border-brand-900 dark:bg-brand-900/20 dark:text-brand-200 sm:mx-5">
+          <Eye className="h-4 w-4 flex-shrink-0" />
+          <span>View-only dashboard{draft.cloud.ownerEmail ? <> shared by <b>{draft.cloud.ownerEmail}</b></> : ''}. You can filter and export; changes are not saved to the cloud.</span>
+        </div>
+      )}
+
       {/* Canvas */}
       <div className="flex-1 p-3 sm:p-5" ref={canvasRef}>
         <div className="mb-1 hidden px-1 print:block"><h1 className="text-xl font-bold">{draft.name}</h1></div>
         {!dataset ? (
           <EmptyState icon={Database} title="This dashboard has no data" text={datasets.length ? 'Choose the dataset it should use from the selector above (fields are matched by column name).' : 'Its dataset is no longer in this browser. Load the original file again, then select it above.'} action={<Button onClick={() => navigate('/sources')}>Data Sources</Button>} />
         ) : !draft.widgets.length ? (
-          <EmptyState icon={LayoutDashboard} title="Your canvas is empty" text="Add AI-recommended visuals, or build KPI cards, charts and tables yourself." action={<><Button icon={Sparkles} onClick={() => setPicker(true)}>Add recommendations</Button><Button variant="secondary" icon={BarChart3} onClick={() => newWidget('bar')}>New chart</Button><Button variant="secondary" icon={Gauge} onClick={() => newWidget('kpi')}>KPI card</Button></>} />
+          <EmptyState icon={LayoutDashboard} title="Your canvas is empty" text={readOnly ? 'The owner has not added any visuals yet.' : 'Add AI-recommended visuals, or build KPI cards, charts and tables yourself.'} action={readOnly ? null : <><Button icon={Sparkles} onClick={() => setPicker(true)}>Add recommendations</Button><Button variant="secondary" icon={BarChart3} onClick={() => newWidget('bar')}>New chart</Button><Button variant="secondary" icon={Gauge} onClick={() => newWidget('kpi')}>KPI card</Button></>} />
         ) : (
           <ResponsiveGrid
             className="layout"
@@ -350,6 +435,10 @@ export default function DashboardBuilder() {
           }} />
       )}
       {picker && analysis && <RecPicker open analysis={analysis} onClose={() => setPicker(false)} onPick={(ws) => { addWidgets(ws); setPicker(false); }} />}
+      {shareOpen && draft.cloud && (
+        <ShareModal open cloud={draft.cloud} onClose={() => setShareOpen(false)}
+          onPublicChange={(isPublic) => { const cloud = { ...draft.cloud, isPublic }; updateDashboard(draft.id, { cloud }); setDraft((d) => ({ ...d, cloud })); }} />
+      )}
       <Modal open={!!exportOpts} onClose={() => setExportOpts(null)} title="Export dashboard configuration" size="sm"
         footer={<><Button variant="secondary" onClick={() => setExportOpts(null)}>Cancel</Button><Button icon={FileJson} onClick={() => { doExport('json', exportOpts); setExportOpts(null); }}>Download JSON</Button></>}>
         <p className="mb-4 text-sm text-ink-600 dark:text-ink-300">The JSON file contains the layout, visuals and filters. Import it later from <b>My Dashboards</b> or share it with a colleague.</p>

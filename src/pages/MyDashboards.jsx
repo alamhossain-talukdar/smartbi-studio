@@ -1,17 +1,94 @@
-import { useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { FolderOpen, Plus, Upload, Pencil, Copy, Trash2, LayoutDashboard, MoreVertical, Database, Clock, FileJson, Info, Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { FolderOpen, Plus, Upload, Pencil, Copy, Trash2, LayoutDashboard, MoreVertical, Database, Clock, FileJson, Info, Sparkles, Cloud, Share2, Globe, LogIn, RefreshCw, Users, Eye, HardDrive } from 'lucide-react';
+import { useAuth } from '../store/AuthContext';
+import { listCloudDashboards, deleteCloudDashboard } from '../services/cloud';
+import ShareModal from '../components/ShareModal';
 import { useApp } from '../store/AppContext';
-import { Button, Card, PageHeader, EmptyState, Modal, Input, Select, Confirm, Dropdown, MenuItem, IconButton, Badge } from '../components/ui';
+import { Button, Card, PageHeader, EmptyState, Modal, Input, Select, Confirm, Dropdown, MenuItem, IconButton, Badge, Tabs, Spinner } from '../components/ui';
 import { timeAgo } from '../utils/format';
 import { datasetFromRows } from '../services/importer';
 import { exportJson } from '../services/exporters';
 import { iconByName } from '../components/icons';
 import { chartTypeInfo } from '../charts/chartTypes';
 
+function CloudList({ onShare }) {
+  const { user } = useAuth();
+  const { dashboards, updateDashboard, toast } = useApp();
+  const navigate = useNavigate();
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [confirm, setConfirm] = useState(null);
+  const load = useCallback(() => {
+    if (!user) return;
+    setError('');
+    listCloudDashboards(user).then(setData).catch((e) => setError(e.message));
+  }, [user]);
+  useEffect(() => { load(); }, [load]);
+
+  if (!user) {
+    return <EmptyState icon={LogIn} title="Sign in to see your cloud dashboards" text="Cloud dashboards open from any browser or computer, and can be shared with your team by link with view or edit access."
+      action={<Button icon={LogIn} onClick={() => navigate(`/login?next=${encodeURIComponent('/dashboards?tab=cloud')}`)}>Sign in</Button>} />;
+  }
+  if (error) return <EmptyState icon={Cloud} title="Could not load cloud dashboards" text={error} action={<Button icon={RefreshCw} onClick={load}>Try again</Button>} />;
+  if (!data) return <div className="flex h-40 items-center justify-center"><Spinner label="Loading cloud dashboards…" /></div>;
+
+  const section = (title, icon, list, empty) => (
+    <div className="mb-8">
+      <h2 className="mb-3 flex items-center gap-2 font-semibold text-ink-800 dark:text-ink-100">{icon}{title}<Badge color="gray">{list.length}</Badge></h2>
+      {!list.length ? <p className="rounded-xl border border-dashed border-ink-200 p-4 text-sm text-ink-500 dark:border-ink-700">{empty}</p> : (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {list.map((d) => (
+            <Card key={d.id} className="flex flex-col p-4" data-testid="cloud-card">
+              <div className="flex items-start gap-2">
+                <button type="button" className="min-w-0 flex-1 text-left" onClick={() => navigate(`/d/${d.id}`)}>
+                  <h3 className="truncate font-semibold text-ink-900 hover:text-brand-600 dark:text-white" title={d.name}>{d.name}</h3>
+                  <div className="mt-1 truncate text-xs text-ink-500">{d.role === 'owner' ? 'Owned by you' : `Owner: ${d.owner_email || '—'}`}</div>
+                </button>
+                <Dropdown trigger={<IconButton icon={MoreVertical} label="Actions" size="sm" />}>
+                  <MenuItem icon={FolderOpen} onClick={() => navigate(`/d/${d.id}`)}>Open</MenuItem>
+                  <MenuItem icon={Share2} onClick={() => onShare({ id: d.id, role: d.role, ownerEmail: d.owner_email, isPublic: d.is_public })}>{d.role === 'owner' ? 'Share & permissions' : 'Copy link'}</MenuItem>
+                  {d.role === 'owner' && <MenuItem icon={Trash2} danger onClick={() => setConfirm(d)}>Delete from cloud</MenuItem>}
+                </Dropdown>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                <Badge color={d.role === 'owner' ? 'amber' : d.role === 'editor' ? 'blue' : 'gray'}>{d.role === 'owner' ? 'Owner' : d.role === 'editor' ? 'Can edit' : 'Can view'}</Badge>
+                {d.is_public && <Badge color="violet"><Globe className="h-3 w-3" />Public link</Badge>}
+                <span className="ml-auto flex items-center gap-1 text-xs text-ink-400"><Clock className="h-3 w-3" />{timeAgo(Date.parse(d.updated_at))}</span>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div>
+      <div className="mb-4 flex justify-end"><Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { setData(null); load(); }}>Refresh</Button></div>
+      {section('My cloud dashboards', <Cloud className="h-4 w-4 text-brand-500" />, data.mine, 'Nothing yet. Open a dashboard and click “Save to cloud & share”.')}
+      {section('Shared with me', <Users className="h-4 w-4 text-brand-500" />, data.shared, `When someone shares a dashboard with ${user.email}, it appears here.`)}
+      <Confirm open={!!confirm} onClose={() => setConfirm(null)} title="Delete from cloud?" confirmLabel="Delete from cloud"
+        text={`“${confirm?.name}” and its uploaded data will be deleted from the cloud. Everyone it was shared with loses access. Copies saved in this browser are kept as local dashboards.`}
+        onConfirm={async () => {
+          try {
+            await deleteCloudDashboard(confirm.id);
+            dashboards.filter((x) => x.cloud?.id === confirm.id).forEach((x) => updateDashboard(x.id, { cloud: undefined }));
+            toast('Deleted from cloud');
+            load();
+          } catch (e) { toast(e.message, 'error', 6000); }
+        }} />
+    </div>
+  );
+}
+
 export default function MyDashboards() {
   const { dashboards, datasets, activeDataset, createDashboard, updateDashboard, deleteDashboard, duplicateDashboard, importDashboard, addDatasets, toast } = useApp();
   const navigate = useNavigate();
+  const { enabled: cloudOn } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const tab = cloudOn && params.get('tab') === 'cloud' ? 'cloud' : 'local';
+  const [shareCloud, setShareCloud] = useState(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [dsId, setDsId] = useState('');
@@ -54,9 +131,14 @@ export default function MyDashboards() {
           <Button icon={Plus} onClick={() => { setName(''); setDsId(activeDataset?.id || ''); setCreating(true); }}>New dashboard</Button>
         </>} />
 
+      {cloudOn && (
+        <Tabs className="mb-5 w-fit max-w-full" value={tab} onChange={(t) => setParams(t === 'cloud' ? { tab: 'cloud' } : {}, { replace: true })}
+          tabs={[{ id: 'local', label: 'In this browser', icon: HardDrive }, { id: 'cloud', label: 'Cloud & shared with me', icon: Cloud }]} />
+      )}
+      {tab === 'cloud' ? <CloudList onShare={setShareCloud} /> : <>
       <div className="mb-5 flex items-start gap-2 rounded-xl border border-brand-100 bg-brand-50/60 p-3 text-sm text-brand-800 dark:border-brand-900 dark:bg-brand-900/20 dark:text-brand-200">
         <Info className="mt-0.5 h-4 w-4 flex-shrink-0" />
-        <span>Dashboards saved here live only in <b>this browser on this device</b>. To use them elsewhere or share them, export as JSON (optionally with data), PDF, PNG or a standalone HTML file from the dashboard’s Export menu.</span>
+        <span>Dashboards saved here live only in <b>this browser on this device</b>. {cloudOn ? <>To open one from another browser or share it with a person, open it and click <b>Save to cloud &amp; share</b>.</> : <>To use them elsewhere or share them, export as JSON (optionally with data), PDF, PNG or a standalone HTML file from the dashboard’s Export menu.</>}</span>
       </div>
 
       {!sorted.length ? (
@@ -88,6 +170,7 @@ export default function MyDashboards() {
                       <div className="mt-1 flex items-center gap-3 text-xs text-ink-500">
                         <span className="flex items-center gap-1"><LayoutDashboard className="h-3 w-3" />{d.widgets.length} visuals</span>
                         <span className="flex items-center gap-1"><Clock className="h-3 w-3" />{timeAgo(d.updatedAt)}</span>
+                        {d.cloud && <span className="flex items-center gap-1 text-brand-600 dark:text-brand-300" title={d.cloud.role === 'owner' ? 'Saved to your cloud' : `Shared by ${d.cloud.ownerEmail}`}>{d.cloud.role === 'viewer' ? <Eye className="h-3 w-3" /> : <Cloud className="h-3 w-3" />}{d.cloud.role === 'owner' ? 'Cloud' : d.cloud.role === 'editor' ? 'Shared · edit' : 'Shared · view'}</span>}
                       </div>
                     </div>
                     <Dropdown trigger={<IconButton icon={MoreVertical} label="Actions" size="sm" />}>
@@ -112,6 +195,9 @@ export default function MyDashboards() {
         </div>
       )}
 
+      </>}
+      {shareCloud && <ShareModal open cloud={shareCloud} onClose={() => setShareCloud(null)} />}
+
       <Modal open={creating} onClose={() => setCreating(false)} title="New dashboard" size="sm"
         footer={<><Button variant="secondary" onClick={() => setCreating(false)}>Cancel</Button><Button onClick={() => { const d = createDashboard({ name: name.trim() || undefined, datasetId: dsId || null }); setCreating(false); navigate(`/builder/${d.id}`); }}>Create</Button></>}>
         <div className="space-y-3">
@@ -119,7 +205,7 @@ export default function MyDashboards() {
           <label className="block"><span className="mb-1 block text-xs font-medium text-ink-600">Dataset</span><Select value={dsId} onChange={setDsId} options={datasets.map((d) => ({ value: d.id, label: d.name }))} placeholder={datasets.length ? '— choose —' : 'No datasets loaded'} /></label>
         </div>
       </Modal>
-      <Confirm open={!!confirm} onClose={() => setConfirm(null)} title="Delete dashboard?" text={`“${confirm?.name}” will be permanently deleted from this browser.`} onConfirm={() => { deleteDashboard(confirm.id); toast('Dashboard deleted'); }} />
+      <Confirm open={!!confirm} onClose={() => setConfirm(null)} title="Delete dashboard?" text={confirm?.cloud ? `“${confirm?.name}” will be removed from this browser. The cloud copy is kept — delete it from the Cloud tab if needed.` : `“${confirm?.name}” will be permanently deleted from this browser.`} onConfirm={() => { deleteDashboard(confirm.id); toast('Dashboard deleted'); }} />
     </div>
   );
 }

@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@duckdb/duckdb-wasm": "^1.33.1-dev57.0",
+    "@supabase/supabase-js": "^2.120.0",
     "chart.js": "^4.6.2",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",
