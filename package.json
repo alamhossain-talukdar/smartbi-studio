@@ -1,0 +1,33 @@
+{
+  "name": "smartbi-studio",
+  "private": true,
+  "version": "1.0.0",
+  "description": "SmartBI Studio - free, AI-style, self-service BI dashboard builder that runs entirely in the browser.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@duckdb/duckdb-wasm": "^1.33.1-dev57.0",
+    "chart.js": "^4.6.2",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.2.1",
+    "lucide-react": "^1.87.0",
+    "papaparse": "^5.7.1",
+    "react": "^18.3.1",
+    "react-chartjs-2": "^6.0.0",
+    "react-dom": "^18.3.1",
+    "react-grid-layout": "^1.5.0",
+    "react-router-dom": "^6.30.6",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.7.0",
+    "autoprefixer": "^10.7.1",
+    "postcss": "^8.5.34",
+    "tailwindcss": "^3.4.19",
+    "vite": "^5.4.21"
+  }
+}
